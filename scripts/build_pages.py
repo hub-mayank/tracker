@@ -7,7 +7,7 @@ Writes <site>/p/<name>/index.html for each package (PEP 503 canonical name) and
 robots.txt naming the sitemap. Each page shows the package's current notes from notes_dir (default: the repository's notes/) and,
 when it has a gap, an "Add a note" link. A `bundled` cell says which version Pyodide ships
 (from the committed lock files, see pyodide_locks.py). Runs at publish time; the files are not
-committed. The pages are plain HTML (no JavaScript; one JSON-LD data block) and reuse site/style.css, so
+committed. The pages are plain HTML (no JavaScript; JSON-LD data blocks) and reuse site/style.css, so
 search engines can find "does <package> have ARM wheels".
 """
 
@@ -277,6 +277,10 @@ def json_ld(name: str, version: str, url: str, description: str) -> str:
     }
     if version:
         data["version"] = version
+    return json_ld_block(data)
+
+
+def json_ld_block(data: dict) -> str:
     text = json.dumps(data, ensure_ascii=False, indent=2)
     text = text.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
     return f'  <script type="application/ld+json">\n{text}\n  </script>\n'
@@ -303,7 +307,7 @@ def gap_platforms(package: dict, targets: list[dict], statuses: tuple[str, ...] 
 
 def answer_html(
     name: str, version: str, python: str, example: str, platforms: list[str], *, builds: bool
-) -> str:
+) -> tuple[str, str]:
     """The short answer for someone who arrived with the install's error ("Failed building wheel for NAME", or pip's
     "No matching distribution found" where there's no sdist to build): why it happens, where it does for this package
     (`platforms`, on a regular Python), the ways out, and a command for `python` on `example`, a platform where that
@@ -340,7 +344,7 @@ def answer_html(
     else:
         tool_intro = "To find every dependency like this before you install, on the platforms you ship to:"
         command = f"uvx wheelgap requirements.txt -p {python} -t {example}"
-    return (
+    section = (
         '    <section class="notes" id="why-it-fails">\n'
         "      <h2>Why the install fails, and the fix</h2>\n"
         f"      <p>{why}</p>\n"
@@ -349,6 +353,18 @@ def answer_html(
         f"      <pre><code>{e(command)}</code></pre>\n"
         "    </section>\n"
     )
+    error = "Failed building wheel for" if builds else "No matching distribution found for"
+    question = f"Why does pip install {name} fail with '{error} {name}'?"
+    faq = {
+        "@context": "https://schema.org",
+        "@type": "FAQPage",
+        "mainEntity": [{
+            "@type": "Question",
+            "name": question,
+            "acceptedAnswer": {"@type": "Answer", "text": html.unescape(f"{why} {ways}")},
+        }],
+    }
+    return section, json_ld_block(faq)
 
 
 def add_note_url(name: str, platforms: list[str], today: str, exists: bool) -> str:
@@ -728,7 +744,7 @@ def page(
     else:
         title = f"{name} wheel coverage: Linux, Alpine, macOS, Windows, ARM, Pyodide"
         heading = f"{name} wheel coverage"
-    answer = ""
+    answer = faq = ""
     if cells:
         # The example command names a Python and platform that really has the page's error: the Python the summary
         # answers for when it has one, else the newest that does, and that Python's first such platform.
@@ -738,7 +754,7 @@ def page(
         example_python = preferred if preferred in pythons else max(pythons, key=install_results.python_key)
         example_platform = next(pl for pl in PLATFORM_NAMES if (example_python, pl) in kind)
         where = [pl for pl in PLATFORM_NAMES if any(p == pl for _, p, _ in cells)]
-        answer = answer_html(name, version, example_python, example_platform, where, builds=builds)
+        answer, faq = answer_html(name, version, example_python, example_platform, where, builds=builds)
     campaign_links = []
     for status, campaign in campaigns or []:
         link = f'<a href="../../campaigns/{e(campaign["id"])}/">{e(campaign["title"])}</a>'
@@ -875,7 +891,7 @@ def page(
     <p class="sub"><a href="../../data/packages/{e(slug)}.json">Package JSON</a> · <a href="../../#package={e(name)}">All {len(scan["packages"]):,} packages</a></p>
   </main>
 {build_campaigns.FOOTER}
-{json_ld(name, version, url, summary)}</body>
+{json_ld(name, version, url, summary)}{faq}</body>
 </html>
 """
 

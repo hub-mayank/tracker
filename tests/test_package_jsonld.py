@@ -1,5 +1,6 @@
 """Package pages carry schema.org structured data for search engines (#100)."""
 
+import html
 import json
 import re
 
@@ -28,7 +29,7 @@ def build(data):
 
 def test_fields_and_valid_json():
     page = build(scan())
-    (block,) = blocks(page)
+    block = blocks(page)[0]
     data = json.loads(block)
     assert data == {
         "@context": "https://schema.org",
@@ -44,6 +45,26 @@ def test_fields_and_valid_json():
     meta = re.search(r'<meta name="description" content="([^"]*)">', page).group(1)
     assert meta == data["description"].replace("&", "&amp;")
     assert "numpy 2.3.1 has a prebuilt wheel for 1 of 2 platforms" in data["description"]
+
+
+def test_faq_matches_the_visible_answer_for_each_install_error():
+    for status, error in [("source", "Failed building wheel for"), ("missing", "No matching distribution found for")]:
+        page = _page(["wheel", status], ["3.13 linux-x86_64", "3.13 win-arm64"], name="a&b</script>")
+        software, faq = [json.loads(block) for block in blocks(page)]
+        assert software["@type"] == "SoftwareSourceCode"
+        assert faq["@type"] == "FAQPage"
+        question, = faq["mainEntity"]
+        assert question["@type"] == "Question"
+        assert question["name"] == f"Why does pip install a&b</script> fail with '{error} a&b</script>'?"
+        section = page.split('id="why-it-fails">', 1)[1].split("</section>", 1)[0]
+        paragraphs = re.findall(r"<p>(.*?)</p>", section)[:2]
+        assert question["acceptedAnswer"] == {"@type": "Answer", "text": html.unescape(" ".join(paragraphs))}
+        assert all("<" not in block for block in blocks(page))
+
+
+def test_no_faq_on_fully_covered_package():
+    page = _page(["wheel", "wheel"], ["3.13 linux-x86_64", "3.13 win-arm64"])
+    assert [json.loads(block)["@type"] for block in blocks(page)] == ["SoftwareSourceCode"]
 
 
 def test_open_graph_and_twitter_card_tags():
@@ -75,8 +96,8 @@ def test_a_script_end_tag_in_the_name_cannot_end_the_block():
     name = "evil</script><script>alert(1)</script>&x"
     page = build(scan(name=name))
     assert "</script><script>alert" not in page
-    assert page.count("</script>") == 1  # only the block's own end tag
-    (block,) = blocks(page)
+    assert page.count("</script>") == 2  # only the two blocks' own end tags
+    block = blocks(page)[0]
     assert "<" not in block and ">" not in block and "&" not in block
     data = json.loads(block)
     assert data["name"] == name
